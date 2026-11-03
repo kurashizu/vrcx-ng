@@ -1,5 +1,5 @@
 #!/bin/bash
-# vrc-game-version: 9
+# vrc-game-version: 10
 # Start the desktop VRChat client on a saved login profile and report who it logged in as.
 # usage: vrc-game <profile> [--keep] [--join <location>] [--fast] [--expect <usr_id>] [--aux]
 #        vrc-game kill-main | kill-aux | alive-aux | clients
@@ -88,10 +88,10 @@ for t in 1 2 3; do
   for i in $(seq 1 60); do
     sleep 2; X=$(log)
     [ -n "$X" ] && [ "$(stat -c %Y "$X")" -ge "$start" ] && L=$X
-    if [ -n "$L" ] && grep -q 'User Authenticated:' "$L"; then
+    if [ -n "$L" ] && grep -qE 'User Authenticated:|post login checks for' "$L"; then
       # "steam": no saved login on this profile, the client signed in with the Steam account instead (the caller decides if that is who it wants)
       VIA=; grep -qE 'Trying to login with steam|Authenticated via steam' "$L" && VIA=steam
-      line=$(grep 'User Authenticated:' "$L" | tail -1 | tr -d '\r' | sed 's/.*User Authenticated: //')
+      line=$(grep -E 'User Authenticated:|post login checks for' "$L" | tail -1 | tr -d '\r' | sed -E 's/.*(User Authenticated: |post login checks for )//')
       id=$(echo "$line" | sed -E 's/.*\((usr_[^)]*)\)$/\1/'); name=$(echo "$line" | sed -E 's/ \(usr_[^)]*\)$//')
       printf 'AUTH\t%s\t%s\t%s\n' "$id" "$name" "$VIA"
       [ -z "$LOC" ] && exit 0
