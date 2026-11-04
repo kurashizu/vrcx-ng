@@ -304,3 +304,17 @@ journalctl --user -u vrcx-ng -f
 ## License
 
 MIT
+
+## Access password (public deployment)
+
+Set one of these in `.env` and restart; every page, API route and the SSE stream then requires a login (signed 30-day cookie,
+5 failed logins per 15 min per address, 40 overall). Unset = open as before.
+
+```
+npm run hash-password -- "your password"   # prints ACCESS_PASSWORD_HASH=scrypt$...  (put that line in .env)
+# or simply: ACCESS_PASSWORD=your password
+```
+
+Behind a reverse proxy / Cloudflare tunnel use HTTPS (the cookie is then `Secure`) and set `ADDRESS_HEADER=CF-Connecting-IP`
+(or `X-Forwarded-For` + `XFF_DEPTH=1`) so the rate limit sees the real address — only when ALL traffic comes through that proxy.
+Changing the password or `ACCOUNT_ENCRYPTION_KEY` signs everyone out.
