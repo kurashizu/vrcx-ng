@@ -35,24 +35,47 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * Per-account silent relogin state. `promise` is set while a relogin is in
- * flight so concurrent 401s all await the same attempt; `failedAt` throttles
+ * flight so concurrent 401s all await the same attempt; the back-off state throttles
  * retries after a failure (avoids hammering VRChat and re-sending email OTPs).
- * @type {Map<string, { promise?: Promise<boolean>, failedAt?: number }>}
+ * @type {Map<string, { promise?: Promise<boolean> }>}
  */
 const _relogin = new Map();
+
+/**
+ * A failed silent relogin backs off (1 min, 2, 4 … capped at 6 h) so a changed IP does not make the server hammer VRChat
+ * (every attempt can also send a verification mail). "Needs 2FA" is not retried at all: only a manual login / code
+ * (resetRelogin) or a restart makes the next 401 try again.
+ */
+const RELOGIN_BACKOFF_MAX_MS = 6 * 3600_000;
+const _reloginState = new Map(); // accountId -> { fails, blockedUntil }
+
+/** forget the back-off of an account (a login or 2FA code just succeeded) */
+export function resetRelogin(accountId) {
+	_reloginState.delete(accountId);
+	_relogin.delete(accountId);
+}
 
 function reloginOnce(accountId) {
 	const cur = _relogin.get(accountId);
 	if (cur?.promise) return cur.promise;
-	if (cur?.failedAt && Date.now() - cur.failedAt < RELOGIN_COOLDOWN_MS) return Promise.resolve(false);
+	const st = _reloginState.get(accountId);
+	if (st && Date.now() < st.blockedUntil) return Promise.resolve(false);
 	const promise = attemptRelogin(accountId)
 		.catch((err) => {
 			console.error(`[vrchat] relogin ${accountId} threw: ${err.message}`);
-			return false;
+			return { ok: false };
 		})
-		.then((ok) => {
-			_relogin.set(accountId, ok ? {} : { failedAt: Date.now() });
-			return ok;
+		.then((r) => {
+			_relogin.set(accountId, {});
+			if (r.ok) _reloginState.delete(accountId);
+			else {
+				const fails = (st?.fails || 0) + 1;
+				const wait = r.needs2fa ? Infinity : Math.min(RELOGIN_BACKOFF_MAX_MS, RELOGIN_COOLDOWN_MS * 2 ** (fails - 1));
+				_reloginState.set(accountId, { fails, blockedUntil: Date.now() + wait });
+				if (r.needs2fa) console.log(`[vrchat] ${accountId}: no more silent relogins until a 2FA code is entered`);
+				else console.log(`[vrchat] ${accountId}: next silent relogin in ${Math.round(wait / 60000)} min`);
+			}
+			return r.ok === true;
 		});
 	_relogin.set(accountId, { promise });
 	return promise;
@@ -63,28 +86,28 @@ function reloginOnce(accountId) {
  * `auth` gets overwritten by the response) and the `twoFactorAuth` cookie is
  * sent along, so accounts with 2FA relogin silently like VRCX does.
  * @param {string} accountId
- * @returns {Promise<boolean>} true if re-auth succeeded
+ * @returns {Promise<{ ok: boolean, needs2fa?: boolean }>}
  */
 async function attemptRelogin(accountId) {
 	const acct = getAccount(accountId);
 	if (!acct?.username || !acct?.password) {
 		console.log(`[vrchat] cannot relogin ${accountId}: no stored credentials`);
-		return false;
+		return { ok: false };
 	}
 	console.log(`[vrchat] attempting silent relogin for ${accountId}`);
 	const result = await login(accountId, acct.username, acct.password);
 	if (result.ok) {
 		console.log(`[vrchat] relogin ${accountId} ok`);
-		return true;
+		return { ok: true };
 	}
 	if (result.requires2fa) {
 		console.log(`[vrchat] relogin ${accountId} requires 2FA — manual action needed`);
 		setSession(accountId, { lastError: 'Cookie expired; needs 2FA to re-login' });
-		return false;
+		return { ok: false, needs2fa: true };
 	}
 	console.log(`[vrchat] relogin ${accountId} failed: ${result.error}`);
 	setSession(accountId, { lastError: `Re-login failed: ${result.error}` });
-	return false;
+	return { ok: false };
 }
 
 function cookieHeaderFromJar(jar) {
@@ -272,6 +295,7 @@ export async function login(accountId, username, password) {
 
 	if (status === 200 && data && !data.requiresTwoFactorAuth) {
 		setSession(accountId, { user: data, lastLoginAt: Date.now(), lastError: null });
+		resetRelogin(accountId);
 		return { ok: true, user: data };
 	}
 	if (data?.requiresTwoFactorAuth) {
@@ -318,6 +342,7 @@ export async function verify2fa(accountId, method, code) {
 		const me = await api(accountId, 'auth/user', { noRelogin: true });
 		if (me.status === 200 && me.data && !me.data.error && !me.data.requiresTwoFactorAuth) {
 			setSession(accountId, { user: me.data, lastLoginAt: Date.now(), lastError: null });
+			resetRelogin(accountId);
 			return { ok: true, user: me.data };
 		}
 		return {
