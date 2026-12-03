@@ -18,6 +18,7 @@
 	import ConfirmDialog from '$lib/components/ui/ConfirmDialog.svelte';
 	import ContextMenu from '$lib/components/ui/ContextMenu.svelte';
 	import Toasts from '$lib/components/ui/Toasts.svelte';
+	import SessionBanner from '$lib/components/layout/SessionBanner.svelte';
 
 	let { children } = $props();
 
@@ -89,6 +90,7 @@
 	{/if}
 </div>
 
+<SessionBanner />
 <OverlayHost />
 <NotificationPanel />
 <AddAccountDialog />

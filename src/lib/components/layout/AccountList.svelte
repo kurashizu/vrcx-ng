@@ -53,6 +53,8 @@
 								{/if}
 							{:else if a.loggedIn}
 								<span class="warn" title={a.lastError || ''}>Logged in · connecting…</span>
+							{:else if /2FA|expired|Re-login|Invalid Username/i.test(a.lastError || '')}
+								<span class="warn" title={a.lastError}>Signed out · needs code</span>
 							{:else if a.lastError}
 								<span class="err" title={a.lastError}>Login failed</span>
 							{:else}

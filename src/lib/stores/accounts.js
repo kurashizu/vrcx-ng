@@ -19,6 +19,9 @@ export const accountsLoaded = writable(false);
 
 export const accountById = derived(accounts, ($a) => new Map($a.map((a) => [a.id, a])));
 export const loggedInAccounts = derived(accounts, ($a) => $a.filter((a) => a.loggedIn));
+/** accounts without a live VRChat session (VRChat ends all sessions when the server's IP changes) */
+export const signedOutAccounts = derived(accounts, ($a) => $a.filter((a) => !a.loggedIn));
+export const signingIn = writable(false);
 export const accountSummary = derived(accounts, ($a) => ({
 	total: $a.length,
 	loggedIn: $a.filter((a) => a.loggedIn).length,
@@ -82,6 +85,36 @@ export async function loginAccount(id, opts = {}) {
 	else if (!res.ok) toasts.error(j.error || 'Login failed');
 	await refreshAccounts().catch(() => {});
 	return { ok: res.ok && !j.requires2fa, requires2fa: j.requires2fa, error: j.error };
+}
+
+/**
+ * Sign every signed-out account in, one after the other. An account that needs a code opens the 2FA dialog; the
+ * queue continues when that dialog is closed and stops if it was cancelled (the account is still signed out).
+ */
+export async function signInAll() {
+	if (get(signingIn)) return;
+	signingIn.set(true);
+	try {
+		for (const a of get(accounts).filter((x) => !x.loggedIn)) {
+			const r = await loginAccount(a.id);
+			if (r.requires2fa) {
+				await new Promise((resolve) => {
+					let off = () => {};
+					let seen = false;
+					off = twofaRequest.subscribe((v) => {
+						if (v) seen = true;
+						else if (seen) {
+							queueMicrotask(off);
+							resolve();
+						}
+					});
+				});
+				if (!get(accounts).find((x) => x.id === a.id)?.loggedIn) break;
+			}
+		}
+	} finally {
+		signingIn.set(false);
+	}
 }
 
 export async function logoutAccount(id) {

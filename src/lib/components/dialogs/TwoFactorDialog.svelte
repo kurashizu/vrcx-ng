@@ -55,6 +55,9 @@
 	<Modal title="Two-factor authentication" size="sm" onclose={close}>
 		<form id="twofa" class="stack" onsubmit={(e) => (e.preventDefault(), submit())}>
 			<p class="muted small">"{accountName($twofaRequest.accountId)}" has 2FA enabled. Enter a code to finish logging in.</p>
+			{#if method === 'emailotp'}
+				<p class="muted small">VRChat just emailed a code to this account's address. It expires after a few minutes.</p>
+			{/if}
 			{#if methods.length > 1}
 				<label class="field">
 					<span class="lbl">Method</span>
